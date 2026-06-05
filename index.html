@@ -62,6 +62,9 @@
         .review-item { border-bottom: 1px dashed #b08875; padding: 8px 0; color: #5c4033; }
         .kitchen-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
         .kitchen-title { color: #d97443; font-size: 14px; margin-top: 8px; margin-bottom: 2px; grid-column: span 2; border-bottom: 1px solid #b08875; }
+        
+        /* 新增計時器樣式 */
+        .timer-badge { background-color: #5c4033; color: #fff9e6; padding: 2px 6px; border-radius: 3px; font-family: 'Press Start 2P', monospace; font-size: 12px; }
     </style>
 </head>
 <body>
@@ -86,13 +89,20 @@
     let hasUnlockedAdvanced = false; 
     let revealedCards = {}; 
 
-    // 完整的菜單資料庫（小籠包價格已修正）
+    // 無盡挑戰計時與正確率變數
+    let endlessTimerInterval = null;
+    let endlessSeconds = 0;
+    let endlessRight = 0;
+    let endlessTotal = 0;
+
     const itemDatabase = {
         "牛肉麵": { icon: "🍜", price: 120, pinyin: "niúròu miàn" },
         "拉麵": { icon: "🍥", price: 130, pinyin: "lāmiàn" },
+        "炸雞翅": { icon: "🍗", price: 60, pinyin: "zhá jīchì" },
         "奶茶": { icon: "🧋", price: 45, pinyin: "nǎichá" },
         "咖啡": { icon: "☕", price: 55, pinyin: "kāfēi" },
         "加蛋": { icon: "🍳", price: 10, pinyin: "jiā dàn" },
+        "泡菜": { icon: "🥗", price: 40, pinyin: "pàocài" },
         "不要辣": { icon: "🚫", price: 0, pinyin: "bùyào là" },
         // 進階擴充
         "小籠包": { icon: "🥟", price: 70, pinyin: "xiǎolóngbāo" },
@@ -135,12 +145,25 @@
         updateGame();
     }
 
+    // 格式化計時器時間 (mm:ss)
+    function formatTime(sec) {
+        let m = Math.floor(sec / 60).toString().padStart(2, '0');
+        let s = (sec % 60).toString().padStart(2, '0');
+        return `${m}:${s}`;
+    }
+
     function updateGame() {
         const screen = document.getElementById("game-screen");
         const actionArea = document.getElementById("action-area");
         
         document.getElementById("score-right").innerText = score.right;
         document.getElementById("score-wrong").innerText = score.wrong;
+
+        // 若離開無盡挑戰，清除計時器
+        if (currentStage !== "endless" && endlessTimerInterval) {
+            clearInterval(endlessTimerInterval);
+            endlessTimerInterval = null;
+        }
 
         switch(currentStage) {
             case "start":
@@ -159,7 +182,7 @@
                 document.getElementById("display-mode").innerText = modeType === "basic" ? "模式: 基礎生字認讀" : "模式: 進階詞彙擴充";
                 
                 screen.innerHTML = `
-                    <div class="npc-dialogue" style="font-size:14px; margin-bottom:5px;">💡 點擊下方字卡，翻面學習生詞插圖：</div>
+                    <div class="npc-dialogue" style="font-size:14px; margin-bottom:5px;">💡 點擊下方字卡，翻面學習生詞：</div>
                     <div class="flashcard-grid">${renderFlashcards(modeType)}</div>`;
                 
                 if(modeType === "basic") {
@@ -186,7 +209,7 @@
 
             case "story2":
                 document.getElementById("display-mode").innerText = "模式: 劇情問答 (2/3)";
-                screen.innerHTML = `<span class="item-icon">${itemDatabase["奶茶"].icon}</span><div class="npc-dialogue">店員：「請問你要喝什麼？」<span class="pinyin">Qǐngwèn nǐ yào hē shénme?</span></div>`;
+                screen.innerHTML = `<span class="item-icon">🧋</span><div class="npc-dialogue">店員：「請問你要喝什麼？」<span class="pinyin">Qǐngwèn nǐ yào hē shénme?</span></div>`;
                 actionArea.innerHTML = `
                     <div class="options-container">
                         <button class="pixel-btn" onclick="handleStoryAnswer(2, false)">我要吃一杯奶茶。<span class="pinyin">Wǒ yào chī yī bēi nǎichá.</span></button>
@@ -232,7 +255,7 @@
             case "task2":
             case "task3":
                 let stepNum = currentStage === "task1" ? "1" : currentStage === "task2" ? "2" : "3";
-                document.getElementById("display-mode").innerText = `模式: 模擬送餐 (${stepNum}/3)`;
+                document.getElementById("display-mode").innerText = `模式: 模擬出餐 (${stepNum}/3)`;
                 let target = taskTargets[currentStage];
                 
                 screen.innerHTML = `
@@ -247,10 +270,13 @@
                 break;
 
             case "endless":
-                document.getElementById("display-mode").innerText = "模式: 無盡挑戰隨機單";
+                // 顯示計時與即時正確率
+                let accuracyStr = endlessTotal === 0 ? "0%" : Math.round((endlessRight / endlessTotal) * 100) + "%";
+                document.getElementById("display-mode").innerHTML = `模式: 無盡隨機挑戰 | <span class="timer-badge" id="endless-timer">⏳ ${formatTime(endlessSeconds)}</span> | 正確率: <b style="color:#27ae60;">${accuracyStr}</b>`;
+                
                 screen.innerHTML = `
                     <div class="npc-dialogue" style="font-size:14px; text-align:left;">
-                        <span style="color:#d97443; font-weight:bold;">[隨機出餐任務]</span><br>
+                        <span style="color:#d97443; font-weight:bold;">[隨機出餐第 ${endlessTotal + 1} 題]</span><br>
                         要求 ➡️ 主食：<b>${currentEndlessTarget.main}</b> ${itemDatabase[currentEndlessTarget.main].icon} | 飲料：<b>${currentEndlessTarget.drink}</b> ${itemDatabase[currentEndlessTarget.drink].icon} | 備註：<b>${currentEndlessTarget.extra}</b>
                     </div>
                     <div style="margin-top:10px; font-size:13px; color:#c0392b; font-weight:bold;">
@@ -278,8 +304,26 @@
                     <div style="color:#d97443; font-size:14px;">📋 錯題與複習面板:</div>
                     <div class="review-list">${reviewHTML}</div>
                     <div style="margin-top:15px; display:flex; flex-direction:column; gap:10px;">
-                        <button class="pixel-btn" style="text-align:center; border-color:#27ae60; background-color:#e8f8f5;" onclick="startEndlessMode()">🔥 挑戰【無盡挑戰模式】${hasUnlockedAdvanced ? '(已內嵌進階豐富菜單!)' : ''}</button>
+                        <button class="pixel-btn" style="text-align:center; border-color:#27ae60; background-color:#e8f8f5;" onclick="startEndlessMode()">🔥 挑戰【無盡挑戰模式】(計時+正確率)</button>
                         <button class="pixel-btn" style="text-align:center; font-size:13px;" onclick="resetGame()">🔄 重新返回主首頁</button>
+                    </div>`;
+                break;
+
+            case "endless_summary":
+                document.getElementById("display-mode").innerText = "模式: 無盡挑戰結算";
+                let finalAccuracy = endlessTotal === 0 ? "0%" : Math.round((endlessRight / endlessTotal) * 100) + "%";
+                screen.innerHTML = `
+                    <div class="npc-dialogue" style="font-size:18px; line-height:1.8;">
+                        🏆 <span style="color:#d97443;">無盡挑戰成果報告</span> 🏆<br>
+                        ⏱️ 總共歷時：<b style="color:#5c4033;">${formatTime(endlessSeconds)}</b><br>
+                        📊 挑戰總題數：<b>${endlessTotal}</b> 題<br>
+                        ✅ 成功出餐：<span class="stat-correct">${endlessRight}</span> 題<br>
+                        🎯 最終正確率：<b style="color:#27ae60; font-size:22px;">${finalAccuracy}</b>
+                    </div>`;
+                actionArea.innerHTML = `
+                    <div style="margin-top:15px; display:flex; flex-direction:column; gap:10px;">
+                        <button class="pixel-btn" style="text-align:center; background-color:#e8f8f5; border-color:#27ae60;" onclick="startEndlessMode()">🔄 再挑戰一次無盡模式</button>
+                        <button class="pixel-btn" style="text-align:center; font-size:13px;" onclick="resetGame()">🏠 返回遊戲首頁</button>
                     </div>`;
                 break;
         }
@@ -303,7 +347,7 @@
                     <span class="pinyin">${item.pinyin}</span>
                 </div>`;
             } else {
-                html += `<div class="flashcard" onclick="flipCard('${name}')">❓<br><span style="font-size:13px;color:#b08875;">點擊翻開生字與插圖</span></div>`;
+                html += `<div class="flashcard" onclick="flipCard('${name}')">❓<br><span style="font-size:13px;color:#b08875;">點擊翻開生字</span></div>`;
             }
         });
         return html;
@@ -317,6 +361,12 @@
         let drinkBtns = drinks.map(d => `<button class="pixel-btn" onclick="selectItem('drink', '${d}')">${itemDatabase[d].icon} ${d} ($${itemDatabase[d].price})</button>`).join("");
         let extraBtns = extras.map(e => `<button class="pixel-btn" onclick="selectItem('extra', '${e}')">${itemDatabase[e].icon} ${e} ($${itemDatabase[e].price})</button>`).join("");
 
+        let endChallengeBtn = "";
+        // 如果是無盡挑戰，追加隨時自主結束的結算按鈕
+        if(currentStage === "endless") {
+            endChallengeBtn = `<button class="pixel-btn" style="width:100%; text-align:center; background-color:#e74c3c; color:white; border-color:#c0392b; margin-top:15px;" onclick="stopEndlessChallenge()">🛑 結束挑戰，查看我的正確率報告</button>`;
+        }
+
         actionArea.innerHTML = `
             <div class="kitchen-grid">
                 <div class="kitchen-title">1. 選擇主食 (Main Course)</div>${mainBtns}
@@ -326,7 +376,8 @@
             <div style="margin-top:12px; display:flex; gap:10px;">
                 <button class="pixel-btn" style="flex:1; text-align:center; background-color:#f5a3b7; color:#5c4033;" onclick="clearSelection()">重設</button>
                 <button class="pixel-btn" style="flex:2; text-align:center; background-color:#f1c40f; color:#5c4033;" onclick="submitDelivery()">🛎️ 傳送出餐！</button>
-            </div>`;
+            </div>
+            ${endChallengeBtn}`;
     }
 
     function handleStoryAnswer(stageNum, isCorrect) {
@@ -365,20 +416,51 @@
         let target = currentStage === "endless" ? currentEndlessTarget : taskTargets[currentStage];
         const isCorrect = selectedItems.main === target.main && selectedItems.drink === target.drink && selectedItems.extra === target.extra;
         
-        if(isCorrect) { score.right++; alert("🛎️ 出餐完美正確！"); } 
-        else {
-            score.wrong++;
-            wrongAnswersList.push({ q: `出餐任務需求`, user: `${selectedItems.main}+${selectedItems.drink}`, correct: `${target.main}+${target.drink}`, tip: "請核對菜單旁的插圖與生字拼音。" });
-            alert("❌ 送錯餐點了！");
-        }
+        if(currentStage === "endless") {
+            endlessTotal++;
+            if(isCorrect) {
+                endlessRight++;
+                score.right++;
+                alert("🛎️ 出餐完美正確！");
+            } else {
+                score.wrong++;
+                alert("❌ 送錯餐點了！再接再厲！");
+            }
+            generateEndlessTarget();
+        } else {
+            // 前期關卡出餐邏輯
+            if(isCorrect) { score.right++; alert("🛎️ 出餐完美正確！"); } 
+            else {
+                score.wrong++;
+                wrongAnswersList.push({ q: `出餐任務需求`, user: `${selectedItems.main}+${selectedItems.drink}`, correct: `${target.main}+${target.drink}`, tip: "請核對菜單旁的插圖與生字拼音。" });
+                alert("❌ 送錯餐點了！");
+            }
 
-        if(currentStage === "task1") { clearSelection(); changeStage("task2"); }
-        else if(currentStage === "task2") { clearSelection(); changeStage("task3"); }
-        else if(currentStage === "task3") { changeStage("summary"); }
-        else if(currentStage === "endless") { generateEndlessTarget(); }
+            if(currentStage === "task1") { clearSelection(); changeStage("task2"); }
+            else if(currentStage === "task2") { clearSelection(); changeStage("task3"); }
+            else if(currentStage === "task3") { changeStage("summary"); }
+        }
     }
 
-    function startEndlessMode() { currentStage = "endless"; generateEndlessTarget(); }
+    function startEndlessMode() { 
+        currentStage = "endless"; 
+        endlessSeconds = 0;
+        endlessRight = 0;
+        endlessTotal = 0;
+
+        // 啟動專屬計時器
+        if(endlessTimerInterval) clearInterval(endlessTimerInterval);
+        endlessTimerInterval = setInterval(() => {
+            endlessSeconds++;
+            let timerEl = document.getElementById("endless-timer");
+            if(timerEl) {
+                timerEl.innerText = `⏳ ${formatTime(endlessSeconds)}`;
+            }
+        }, 1000);
+
+        generateEndlessTarget(); 
+    }
+
     function generateEndlessTarget() {
         let mains = hasUnlockedAdvanced ? ["牛肉麵", "拉麵", "小籠包", "滷肉飯"] : ["牛肉麵", "拉麵"];
         let drinks = hasUnlockedAdvanced ? ["奶茶", "咖啡", "珍珠奶茶", "綠茶"] : ["奶茶", "咖啡"];
@@ -391,7 +473,27 @@
         clearSelection();
     }
 
-    function resetGame() { score = { right: 0, wrong: 0 }; wrongAnswersList = []; hasUnlockedAdvanced = false; clearSelection(); currentStage = "start"; updateGame(); }
+    function stopEndlessChallenge() {
+        if(endlessTimerInterval) {
+            clearInterval(endlessTimerInterval);
+            endlessTimerInterval = null;
+        }
+        changeStage("endless_summary");
+    }
+
+    function resetGame() { 
+        score = { right: 0, wrong: 0 }; 
+        wrongAnswersList = []; 
+        hasUnlockedAdvanced = false; 
+        if(endlessTimerInterval) {
+            clearInterval(endlessTimerInterval);
+            endlessTimerInterval = null;
+        }
+        clearSelection(); 
+        currentStage = "start"; 
+        updateGame(); 
+    }
+    
     updateGame();
 </script>
 </body>
